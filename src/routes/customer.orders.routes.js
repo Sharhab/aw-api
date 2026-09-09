@@ -5,23 +5,42 @@ const axios = require("axios");
 const Order = require("../models/Order");
 const Shop = require("../models/Shop");
 const MenuItem = require("../models/MenuItem");
+const RiderBike = require("../models/RiderBike");
+
 const {
   isKadunaAddress,
   serviceAreaErrorMessage,
 } = require("../utils/serviceArea");
 
-/**
- * Verify a Paystack transaction on the server.
- *
- * IMPORTANT:
- * PAYSTACK_SECRET_KEY must exist ONLY on the backend/Render.
- * Never put the secret key inside the Expo/mobile application.
- */
-async function verifyPaystackTransaction(reference) {
-  const secretKey = process.env.PAYSTACK_SECRET_KEY;
+const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY;
 
-  if (!secretKey) {
+function haversineKm(a, b) {
+  const toRad = (value) => (value * Math.PI) / 180;
+
+  const R = 6371;
+
+  const dLat = toRad(b.latitude - a.latitude);
+  const dLon = toRad(b.longitude - a.longitude);
+
+  const x =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(a.latitude)) *
+      Math.cos(toRad(b.latitude)) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+
+  return 2 * R * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+}
+
+async function verifyPaystackPayment(reference, expectedAmount) {
+  if (!PAYSTACK_SECRET_KEY) {
     throw new Error("PAYSTACK_SECRET_KEY is not configured on the server");
+  }
+
+  if (!reference) {
+    const error = new Error("Paystack reference is required");
+    error.statusCode = 400;
+    throw error;
   }
 
   const response = await axios.get(
@@ -30,92 +49,84 @@ async function verifyPaystackTransaction(reference) {
     )}`,
     {
       headers: {
-        Authorization: `Bearer ${secretKey}`,
-        Accept: "application/json",
+        Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`,
+        "Content-Type": "application/json",
       },
       timeout: 15000,
     }
   );
 
-  if (!response.data?.status || !response.data?.data) {
-    throw new Error("Unable to verify Paystack transaction");
+  const data = response?.data?.data;
+
+  if (!data) {
+    const error = new Error("Invalid Paystack verification response");
+    error.statusCode = 502;
+    throw error;
   }
 
-  return response.data.data;
-}
-
-/**
- * Confirm Paystack payment before creating an order.
- */
-async function confirmPayment(reference, expectedAmountNaira) {
-  if (!reference || typeof reference !== "string") {
-    return {
-      ok: false,
-      message: "Paystack payment reference is required",
-    };
+  if (data.status !== "success") {
+    const error = new Error("Paystack payment was not successful");
+    error.statusCode = 400;
+    throw error;
   }
 
-  let transaction;
+  if (data.currency !== "NGN") {
+    const error = new Error("Unsupported payment currency");
+    error.statusCode = 400;
+    throw error;
+  }
 
-  try {
-    transaction = await verifyPaystackTransaction(reference.trim());
-  } catch (error) {
-    console.error(
-      "PAYSTACK VERIFICATION ERROR:",
-      error?.response?.data || error?.message || error
+  /*
+   * Paystack amounts are in the smallest currency unit.
+   * For NGN:
+   *
+   * ₦1 = 100 kobo
+   */
+  const expectedKobo = Math.round(Number(expectedAmount) * 100);
+  const paidKobo = Number(data.amount);
+
+  if (!Number.isFinite(expectedKobo) || expectedKobo <= 0) {
+    const error = new Error("Invalid expected payment amount");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (paidKobo !== expectedKobo) {
+    const error = new Error(
+      `Payment amount mismatch. Expected ₦${Number(
+        expectedAmount
+      ).toLocaleString("en-NG")}, received ₦${(
+        paidKobo / 100
+      ).toLocaleString("en-NG")}`
     );
 
-    return {
-      ok: false,
-      message: "Unable to verify payment with Paystack",
-    };
+    error.statusCode = 400;
+    throw error;
   }
 
-  /**
-   * Paystack amounts are returned in the smallest currency unit.
-   * For NGN, that means kobo.
-   */
-  const expectedAmountKobo = Math.round(Number(expectedAmountNaira) * 100);
-  const paidAmountKobo = Number(transaction.amount);
-
-  if (transaction.status !== "success") {
-    return {
-      ok: false,
-      message: `Payment is not successful. Current status: ${transaction.status}`,
-    };
-  }
-
-  if (transaction.currency !== "NGN") {
-    return {
-      ok: false,
-      message: "Payment currency is not supported",
-    };
-  }
-
-  if (paidAmountKobo !== expectedAmountKobo) {
-    console.error("PAYMENT AMOUNT MISMATCH:", {
-      reference,
-      expectedAmountKobo,
-      paidAmountKobo,
-    });
-
-    return {
-      ok: false,
-      message: "Payment amount does not match the order total",
-    };
-  }
-
-  return {
-    ok: true,
-    transaction,
-  };
+  return data;
 }
 
-/**
- * Create order only after successful Paystack verification.
- */
+async function ensureReferenceNotUsed(paystackRef) {
+  if (!paystackRef) return;
+
+  const existing = await Order.findOne({
+    paystackRef: String(paystackRef),
+  })
+    .select("_id")
+    .lean();
+
+  if (existing) {
+    const error = new Error("This Paystack payment has already been used");
+    error.statusCode = 409;
+    throw error;
+  }
+}
+
 router.post("/", async (req, res, next) => {
   try {
+    const body = req.body || {};
+
     const {
       type,
       shopId,
@@ -129,146 +140,313 @@ router.post("/", async (req, res, next) => {
       paystackRef,
       phone,
       rider,
-    } = req.body || {};
+    } = body;
 
-    /**
-     * We currently create orders only after Paystack payment.
-     */
-    if (paymentMethod !== "paystack") {
-      return res.status(400).json({
-        message: "Payment must be completed through Paystack before creating an order",
-      });
-    }
-
-    if (!paystackRef || typeof paystackRef !== "string") {
-      return res.status(400).json({
-        message: "Paystack payment reference is required",
-      });
-    }
-
-    /**
-     * =========================================================
+    /*
+     * ------------------------------------------------------------
      * RIDER ORDER
-     * =========================================================
+     * ------------------------------------------------------------
+     *
+     * Rider orders are completely independent of shops.
+     *
+     * The selected RiderBike determines:
+     * - tenantId
+     * - baseFare
+     * - pricePerKm
+     * - bike name/details
+     *
+     * The client does NOT determine the final payment amount.
      */
     if (type === "rider") {
+      if (paymentMethod !== "paystack") {
+        return res.status(400).json({
+          message: "Rider orders require Paystack payment",
+        });
+      }
+
+      if (!paystackRef) {
+        return res.status(400).json({
+          message: "Paystack reference is required",
+        });
+      }
+
+      if (!rider?.bike?._id) {
+        return res.status(400).json({
+          message: "Rider bike is required",
+        });
+      }
+
       if (!rider?.pickup || !rider?.dropoff) {
         return res.status(400).json({
           message: "Rider pickup and dropoff are required",
         });
       }
 
-      if (!rider?.phone && !phone) {
+      if (!rider.pickup.latitude || !rider.pickup.longitude) {
+        return res.status(400).json({
+          message: "Valid pickup coordinates are required",
+        });
+      }
+
+      if (!rider.dropoff.latitude || !rider.dropoff.longitude) {
+        return res.status(400).json({
+          message: "Valid dropoff coordinates are required",
+        });
+      }
+
+      const customerPhone = String(
+        phone || rider.phone || customerPhone || ""
+      ).trim();
+
+      if (!customerPhone || customerPhone.length < 5) {
         return res.status(400).json({
           message: "Customer phone is required",
         });
       }
 
-      const pickupAddress = String(rider?.pickup?.address || "").trim();
-      const dropoffAddress = String(rider?.dropoff?.address || "").trim();
+      const pickupAddress = String(
+        rider.pickup.address || ""
+      ).trim();
 
-      if (!isKadunaAddress(pickupAddress) || !isKadunaAddress(dropoffAddress)) {
+      const dropoffAddress = String(
+        rider.dropoff.address || ""
+      ).trim();
+
+      if (!pickupAddress || !dropoffAddress) {
+        return res.status(400).json({
+          message: "Pickup and dropoff addresses are required",
+        });
+      }
+
+      if (
+        !isKadunaAddress(pickupAddress) ||
+        !isKadunaAddress(dropoffAddress)
+      ) {
         return res.status(400).json({
           message: serviceAreaErrorMessage(),
         });
       }
 
-      const riderAmount = Number(rider?.amount);
-
-      if (!Number.isFinite(riderAmount) || riderAmount <= 0) {
-        return res.status(400).json({
-          message: "Valid rider payment amount is required",
-        });
-      }
-
-      /**
-       * Verify payment BEFORE creating the order.
+      /*
+       * IMPORTANT:
+       * Load the bike from MongoDB.
+       *
+       * We intentionally do NOT trust:
+       * - rider.bike.baseFare
+       * - rider.bike.pricePerKm
+       * - rider.amount
+       * - rider.distanceKm
+       *
+       * Those values came from the mobile client.
        */
-      const payment = await confirmPayment(paystackRef, riderAmount);
-
-      if (!payment.ok) {
-        return res.status(402).json({
-          message: payment.message,
-        });
-      }
-
-      /**
-       * Prevent the same Paystack reference from creating
-       * multiple orders.
-       */
-      const existingOrder = await Order.findOne({
-        paystackRef: paystackRef.trim(),
+      const bike = await RiderBike.findOne({
+        _id: rider.bike._id,
+        isActive: true,
       }).lean();
 
-      if (existingOrder) {
-        return res.status(409).json({
-          message: "This payment has already been used for an order",
-          order: existingOrder,
+      if (!bike) {
+        return res.status(404).json({
+          message: "Selected rider bike is no longer available",
         });
       }
 
-      if (!rider?.bike?.tenantId) {
+      if (!bike.tenantId) {
         return res.status(400).json({
-          message: "Rider service provider information is missing",
+          message: "Selected rider bike has no assigned tenant",
         });
       }
+
+      const pickup = {
+        latitude: Number(rider.pickup.latitude),
+        longitude: Number(rider.pickup.longitude),
+      };
+
+      const dropoff = {
+        latitude: Number(rider.dropoff.latitude),
+        longitude: Number(rider.dropoff.longitude),
+      };
+
+      if (
+        !Number.isFinite(pickup.latitude) ||
+        !Number.isFinite(pickup.longitude) ||
+        !Number.isFinite(dropoff.latitude) ||
+        !Number.isFinite(dropoff.longitude)
+      ) {
+        return res.status(400).json({
+          message: "Invalid pickup or dropoff coordinates",
+        });
+      }
+
+      /*
+       * Server-authoritative distance.
+       *
+       * This intentionally matches the mobile app's current
+       * Haversine calculation.
+       */
+      const distanceKm = haversineKm(pickup, dropoff);
+
+      const baseFare = Number(bike.baseFare || 0);
+      const pricePerKm = Number(bike.pricePerKm || 0);
+
+      if (!Number.isFinite(baseFare) || !Number.isFinite(pricePerKm)) {
+        return res.status(500).json({
+          message: "Invalid rider pricing configuration",
+        });
+      }
+
+      if (distanceKm <= 0) {
+        return res.status(400).json({
+          message: "Pickup and dropoff must be different locations",
+        });
+      }
+
+      /*
+       * Same formula currently used by RiderRequestScreen:
+       *
+       * baseFare + distanceKm * pricePerKm
+       */
+      const serverAmount = Math.max(
+        baseFare,
+        Math.round(baseFare + distanceKm * pricePerKm)
+      );
+
+      await ensureReferenceNotUsed(paystackRef);
+
+      /*
+       * Verify the actual Paystack transaction before creating
+       * the database order.
+       */
+      const payment = await verifyPaystackPayment(
+        paystackRef,
+        serverAmount
+      );
 
       const created = await Order.create({
-        tenantId: rider.bike.tenantId,
+        tenantId: bike.tenantId,
         type: "rider",
+
+        /*
+         * Rider orders do NOT belong to a shop.
+         */
         shopId: null,
 
-        customerName: String(customerName || "Rider Customer").trim(),
+        customerName:
+          String(customerName || "Rider Customer").trim() ||
+          "Rider Customer",
 
-        customerPhone: String(
-          phone || rider.phone || ""
-        ).trim(),
+        customerPhone,
 
-        deliveryAddress: String(
-          address ||
-            deliveryAddress ||
-            dropoffAddress
-        ).trim(),
+        deliveryAddress:
+          String(
+            address ||
+              deliveryAddress ||
+              dropoffAddress
+          ).trim(),
 
         note: note ? String(note).trim() : "",
 
+        /*
+         * Rider orders don't contain menu items.
+         */
         items: [],
 
-        subtotal: riderAmount,
+        subtotal: serverAmount,
         deliveryFee: 0,
-        total: riderAmount,
+        total: serverAmount,
 
         paymentMethod: "paystack",
         paymentStatus: "paid",
-        paystackRef: paystackRef.trim(),
+
+        /*
+         * Store the verified Paystack reference.
+         */
+        paystackRef: String(payment.reference || paystackRef),
 
         orderStatus: "pending",
 
-        rider,
+        rider: {
+          bike: {
+            _id: bike._id,
+            tenantId: bike.tenantId,
+            name: bike.name,
+            description: bike.description || "",
+            imageUrl: bike.imageUrl || "",
+            baseFare,
+            pricePerKm,
+          },
+
+          pickup: {
+            latitude: pickup.latitude,
+            longitude: pickup.longitude,
+            address: pickupAddress,
+          },
+
+          dropoff: {
+            latitude: dropoff.latitude,
+            longitude: dropoff.longitude,
+            address: dropoffAddress,
+          },
+
+          phone: customerPhone,
+
+          distanceKm,
+
+          /*
+           * Always store the server-calculated amount.
+           */
+          amount: serverAmount,
+        },
       });
 
       return res.status(201).json(created);
     }
 
-    /**
-     * =========================================================
+    /*
+     * ------------------------------------------------------------
      * SHOP ORDER
-     * =========================================================
+     * ------------------------------------------------------------
      */
+    if (type !== "shop") {
+      return res.status(400).json({
+        message: "Invalid order type",
+      });
+    }
 
-    if (!shopId || !mongoose.Types.ObjectId.isValid(shopId)) {
+    if (paymentMethod !== "paystack") {
+      return res.status(400).json({
+        message: "Shop orders require Paystack payment",
+      });
+    }
+
+    if (!paystackRef) {
+      return res.status(400).json({
+        message: "Paystack reference is required",
+      });
+    }
+
+    if (
+      !shopId ||
+      !mongoose.Types.ObjectId.isValid(shopId)
+    ) {
       return res.status(400).json({
         message: "Valid shopId is required",
       });
     }
 
-    const finalCustomerName = customerName || "Customer";
-    const finalCustomerPhone = customerPhone || phone || "";
-    const finalDeliveryAddress = deliveryAddress || address || "";
+    const finalCustomerName =
+      String(customerName || "Customer").trim();
+
+    const finalCustomerPhone = String(
+      customerPhone || phone || ""
+    ).trim();
+
+    const finalDeliveryAddress = String(
+      deliveryAddress || address || ""
+    ).trim();
 
     if (
       !finalCustomerName ||
-      String(finalCustomerName).trim().length < 2
+      finalCustomerName.length < 2
     ) {
       return res.status(400).json({
         message: "Customer name is required",
@@ -277,7 +455,7 @@ router.post("/", async (req, res, next) => {
 
     if (
       !finalCustomerPhone ||
-      String(finalCustomerPhone).trim().length < 5
+      finalCustomerPhone.length < 5
     ) {
       return res.status(400).json({
         message: "Customer phone is required",
@@ -286,7 +464,7 @@ router.post("/", async (req, res, next) => {
 
     if (
       !finalDeliveryAddress ||
-      String(finalDeliveryAddress).trim().length < 5
+      finalDeliveryAddress.length < 5
     ) {
       return res.status(400).json({
         message: "Delivery address is required",
@@ -316,14 +494,15 @@ router.post("/", async (req, res, next) => {
       });
     }
 
-    /**
-     * Load the actual menu items and prices from MongoDB.
-     *
-     * We intentionally DO NOT trust the amount sent by the mobile app.
-     */
     const itemIds = items
-      .map((i) => i.itemId || i._id)
+      .map((item) => item.itemId || item._id)
       .filter((id) => mongoose.Types.ObjectId.isValid(id));
+
+    if (itemIds.length === 0) {
+      return res.status(400).json({
+        message: "No valid menu items supplied",
+      });
+    }
 
     const dbItems = await MenuItem.find({
       _id: { $in: itemIds },
@@ -345,7 +524,7 @@ router.post("/", async (req, res, next) => {
       const rawId = raw.itemId || raw._id;
 
       const dbItem = dbItems.find(
-        (d) => String(d._id) === String(rawId)
+        (item) => String(item._id) === String(rawId)
       );
 
       if (!dbItem) continue;
@@ -355,15 +534,17 @@ router.post("/", async (req, res, next) => {
         Number(raw.qty || raw.quantity || 1)
       );
 
+      const itemPrice = Number(dbItem.price || 0);
+
       normalizedItems.push({
         itemId: dbItem._id,
         name: dbItem.name,
-        price: dbItem.price,
+        price: itemPrice,
         qty,
         imageUrl: dbItem.imageUrl || "",
       });
 
-      subtotal += dbItem.price * qty;
+      subtotal += itemPrice * qty;
     }
 
     if (normalizedItems.length === 0) {
@@ -372,10 +553,15 @@ router.post("/", async (req, res, next) => {
       });
     }
 
-    /**
-     * Calculate the amount from the server-side database data.
+    /*
+     * Keep the current delivery fee behavior.
      */
     const deliveryFee = 0;
+
+    /*
+     * Server is authoritative for the total.
+     * We intentionally ignore req.body.amount.
+     */
     const total = Number(subtotal + deliveryFee);
 
     if (!Number.isFinite(total) || total <= 0) {
@@ -384,46 +570,25 @@ router.post("/", async (req, res, next) => {
       });
     }
 
-    /**
-     * Verify Paystack payment BEFORE creating the order.
+    await ensureReferenceNotUsed(paystackRef);
+
+    /*
+     * Verify actual Paystack payment against the amount
+     * calculated from database prices.
      */
-    const payment = await confirmPayment(paystackRef, total);
+    const payment = await verifyPaystackPayment(
+      paystackRef,
+      total
+    );
 
-    if (!payment.ok) {
-      return res.status(402).json({
-        message: payment.message,
-      });
-    }
-
-    /**
-     * Prevent duplicate order creation if the same
-     * Paystack reference is submitted twice.
-     */
-    const existingOrder = await Order.findOne({
-      paystackRef: paystackRef.trim(),
-    }).lean();
-
-    if (existingOrder) {
-      return res.status(409).json({
-        message: "This payment has already been used for an order",
-        order: existingOrder,
-      });
-    }
-
-    /**
-     * Payment has now been verified successfully.
-     * ONLY NOW do we create the order.
-     */
     const created = await Order.create({
       tenantId: shop.tenantId,
       type: "shop",
       shopId: shop._id,
 
-      customerName: String(finalCustomerName).trim(),
-
-      customerPhone: String(finalCustomerPhone).trim(),
-
-      deliveryAddress: String(finalDeliveryAddress).trim(),
+      customerName: finalCustomerName,
+      customerPhone: finalCustomerPhone,
+      deliveryAddress: finalDeliveryAddress,
 
       note: note ? String(note).trim() : "",
 
@@ -436,24 +601,31 @@ router.post("/", async (req, res, next) => {
       paymentMethod: "paystack",
       paymentStatus: "paid",
 
-      paystackRef: paystackRef.trim(),
+      paystackRef: String(payment.reference || paystackRef),
 
       orderStatus: "pending",
     });
 
     return res.status(201).json(created);
-  } catch (e) {
-    console.error("CREATE ORDER ERROR:", e);
-    next(e);
+  } catch (error) {
+    console.error("CREATE ORDER ERROR:", error);
+
+    if (error?.response?.data) {
+      console.error(
+        "PAYSTACK ERROR:",
+        error.response.data
+      );
+    }
+
+    next(error);
   }
 });
 
-/**
- * Get a single order.
- */
 router.get("/:id", async (req, res, next) => {
   try {
-    const order = await Order.findById(req.params.id).lean();
+    const order = await Order.findById(
+      req.params.id
+    ).lean();
 
     if (!order) {
       return res.status(404).json({
@@ -462,8 +634,8 @@ router.get("/:id", async (req, res, next) => {
     }
 
     res.json(order);
-  } catch (e) {
-    next(e);
+  } catch (error) {
+    next(error);
   }
 });
 
