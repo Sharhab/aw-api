@@ -32,7 +32,7 @@ router.post("/image", (req, res) => {
 
       // Preserve the existing response fields used by clients.
       // "filename" now contains Cloudinary's public ID, not a local filename.
-      return res.status(201).json({
+      return res.json({
         message: "Upload successful",
         url: image.url,
         filename: image.publicId,
