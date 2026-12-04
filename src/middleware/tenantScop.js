@@ -2,9 +2,9 @@ const mongoose = require("mongoose");
 
 /**
  * tenantScope
- * - For tenant-scoped routes, REQUIRE x-tenant-id
- * - super_admin can switch tenant by setting x-tenant-id
- * - tenant_admin cannot spoof other tenants (must match their own tenantId)
+ * - Tenant-scoped routes require x-tenant-id.
+ * - super_admin may explicitly select a tenant.
+ * - Every other authenticated role must remain inside its JWT tenant.
  */
 function tenantScope(req, res, next) {
   const raw =
@@ -14,7 +14,6 @@ function tenantScope(req, res, next) {
 
   const tenantIdStr = String(raw || "").trim();
 
-  // tenant routes always require tenant header
   if (!tenantIdStr || tenantIdStr === "null" || tenantIdStr === "undefined") {
     return res.status(400).json({ message: "Missing tenant scope (x-tenant-id)" });
   }
@@ -28,18 +27,21 @@ function tenantScope(req, res, next) {
 
   const tenantObjectId = new mongoose.Types.ObjectId(tenantIdStr);
 
-  // tenant_admin must stay inside own tenant
-  if (req.user?.role === "tenant_admin") {
+  // Only super_admin may choose a tenant other than the one in their own JWT.
+  if (req.user?.role !== "super_admin") {
     const userTenant = req.user?.tenantId ? String(req.user.tenantId) : "";
+
     if (!userTenant) {
-      return res.status(403).json({ message: "Tenant admin has no tenant assigned." });
+      return res.status(403).json({
+        message: "Authenticated user has no tenant assigned.",
+      });
     }
-    if (String(tenantObjectId) !== String(userTenant)) {
+
+    if (String(tenantObjectId) !== userTenant) {
       return res.status(403).json({ message: "Forbidden: tenant mismatch." });
     }
   }
 
-  // super_admin can use any tenant id
   req.tenantId = tenantObjectId;
   next();
 }
