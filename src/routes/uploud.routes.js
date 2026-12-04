@@ -2,6 +2,12 @@ const router = require("express").Router();
 const multer = require("multer");
 const upload = require("../middleware/uploud");
 const { uploadImageToCloudinary } = require("../services/cloudinary");
+const { auth, allowRoles } = require("../middleware/auth");
+const { tenantScope } = require("../middleware/tenantScop");
+
+// Image uploads are for authenticated business/admin workflows only.
+// Customer accounts must never be able to upload images.
+router.use(auth, allowRoles("tenant_admin", "super_admin", "staff"), tenantScope);
 
 router.post("/image", (req, res) => {
   upload.single("file")(req, res, async (err) => {
