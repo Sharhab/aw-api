@@ -1,9 +1,10 @@
 const router = require("express").Router();
 const multer = require("multer");
 const upload = require("../middleware/uploud");
+const { uploadImageToCloudinary } = require("../services/cloudinary");
 
 router.post("/image", (req, res) => {
-  upload.single("file")(req, res, (err) => {
+  upload.single("file")(req, res, async (err) => {
     if (err instanceof multer.MulterError) {
       if (err.code === "LIMIT_FILE_SIZE") {
         return res.status(400).json({
@@ -26,14 +27,25 @@ router.post("/image", (req, res) => {
       });
     }
 
-    const fileUrl = `http://localhost:4000/uploads/${req.file.filename}`;
+    try {
+      const image = await uploadImageToCloudinary(req.file);
 
-    res.json({
-      message: "Upload successful",
-      url: fileUrl,
-      filename: req.file.filename,
-      size: req.file.size,
-    });
+      // Preserve the existing response fields used by clients.
+      // "filename" now contains Cloudinary's public ID, not a local filename.
+      return res.status(201).json({
+        message: "Upload successful",
+        url: image.url,
+        filename: image.publicId,
+        publicId: image.publicId,
+        size: image.size,
+        format: image.format,
+      });
+    } catch (error) {
+      console.error("Cloudinary image upload failed:", error.message);
+      return res.status(error.status || 502).json({
+        message: error.message || "Image upload failed",
+      });
+    }
   });
 });
 
