@@ -20,16 +20,25 @@ function normalizeKey(s) {
     .replace(/^_+|_+$/g, "");
 }
 
+function normalizeRiderPhone(value) {
+  const phone = String(value || "").trim();
+  if (!phone) return "";
+  const compact = phone.replace(/[\s()-]/g, "");
+  if (!/^\+?[0-9]{7,15}$/.test(compact)) {
+    const error = new Error("Enter a valid assigned rider phone number");
+    error.statusCode = 400;
+    throw error;
+  }
+  return compact;
+}
+
 // GET /admin/shops?category=restaurant&q=burger
 router.get("/", async (req, res, next) => {
   try {
     const { category, q } = req.query;
-
     const filter = { tenantId: req.tenantId };
-
     if (category) filter.categoryKey = normalizeKey(String(category));
     if (q) filter.name = { $regex: String(q), $options: "i" };
-
     const items = await Shop.find(filter).sort({ createdAt: -1 }).lean();
     res.json(items);
   } catch (e) {
@@ -44,9 +53,7 @@ router.get("/:id", async (req, res, next) => {
       _id: req.params.id,
       tenantId: req.tenantId,
     }).lean();
-
     if (!shop) return res.status(404).json({ message: "Shop not found" });
-
     res.json(shop);
   } catch (e) {
     next(e);
@@ -64,6 +71,7 @@ router.post("/", async (req, res, next) => {
       isOpen,
       logoUrl,
       location,
+      riderPhone,
     } = req.body || {};
 
     if (!name || String(name).trim().length < 2) {
@@ -71,7 +79,6 @@ router.post("/", async (req, res, next) => {
     }
 
     const key = normalizeKey(categoryKey);
-
     const cat = await Category.findOne({
       tenantId: req.tenantId,
       ...(categoryId ? { _id: categoryId } : { key }),
@@ -81,7 +88,6 @@ router.post("/", async (req, res, next) => {
       const available = await Category.find({ tenantId: req.tenantId })
         .select("key title")
         .lean();
-
       return res.status(400).json({
         message: "Invalid categoryKey for this tenant",
         received: { categoryKey, normalizedKey: key, categoryId: categoryId || null },
@@ -96,6 +102,7 @@ router.post("/", async (req, res, next) => {
       description: description ? String(description).trim() : "",
       isOpen: typeof isOpen === "boolean" ? isOpen : true,
       logoUrl: logoUrl ? String(logoUrl).trim() : "",
+      riderPhone: normalizeRiderPhone(riderPhone),
       location: {
         address: location?.address ? String(location.address).trim() : "",
         lat: typeof location?.lat === "number" ? location.lat : undefined,
@@ -105,6 +112,7 @@ router.post("/", async (req, res, next) => {
 
     res.status(201).json(created);
   } catch (e) {
+    if (e.statusCode) return res.status(e.statusCode).json({ message: e.message });
     next(e);
   }
 });
@@ -120,13 +128,13 @@ router.put("/:id", async (req, res, next) => {
       isOpen,
       logoUrl,
       location,
+      riderPhone,
     } = req.body || {};
 
     const updates = {};
 
     if (categoryKey !== undefined || categoryId !== undefined) {
       const key = normalizeKey(categoryKey);
-
       const cat = await Category.findOne({
         tenantId: req.tenantId,
         ...(categoryId ? { _id: categoryId } : { key }),
@@ -138,7 +146,6 @@ router.put("/:id", async (req, res, next) => {
           received: { categoryKey, normalizedKey: key, categoryId: categoryId || null },
         });
       }
-
       updates.categoryKey = cat.key;
     }
 
@@ -146,6 +153,7 @@ router.put("/:id", async (req, res, next) => {
     if (description !== undefined) updates.description = String(description).trim();
     if (isOpen !== undefined) updates.isOpen = !!isOpen;
     if (logoUrl !== undefined) updates.logoUrl = String(logoUrl).trim();
+    if (riderPhone !== undefined) updates.riderPhone = normalizeRiderPhone(riderPhone);
 
     if (location !== undefined) {
       updates.location = {
@@ -158,13 +166,13 @@ router.put("/:id", async (req, res, next) => {
     const updated = await Shop.findOneAndUpdate(
       { _id: req.params.id, tenantId: req.tenantId },
       updates,
-      { new: true }
+      { new: true, runValidators: true }
     ).lean();
 
     if (!updated) return res.status(404).json({ message: "Shop not found" });
-
     res.json(updated);
   } catch (e) {
+    if (e.statusCode) return res.status(e.statusCode).json({ message: e.message });
     next(e);
   }
 });
@@ -176,7 +184,6 @@ router.delete("/:id", async (req, res, next) => {
       _id: req.params.id,
       tenantId: req.tenantId,
     }).lean();
-
     if (!deleted) return res.status(404).json({ message: "Shop not found" });
     res.json({ ok: true });
   } catch (e) {
