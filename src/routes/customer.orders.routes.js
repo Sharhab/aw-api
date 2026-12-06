@@ -330,7 +330,9 @@ router.post("/", async (req, res, next) => {
         serverAmount
       );
 
+      const trackingToken = createTrackingToken();
       const created = await Order.create({
+        trackingTokenHash: hashTrackingToken(trackingToken),
         tenantId: bike.tenantId,
         type: "rider",
 
@@ -409,10 +411,7 @@ router.post("/", async (req, res, next) => {
 
       const responseOrder = created.toObject();
       delete responseOrder.trackingTokenHash;
-      return res.status(201).json({
-        ...responseOrder,
-        trackingToken,
-      });
+      return res.status(201).json({ ...responseOrder, trackingToken });
     }
 
     /*
@@ -672,7 +671,9 @@ router.post("/", async (req, res, next) => {
       total
     );
 
+    const trackingToken = createTrackingToken();
     const created = await Order.create({
+      trackingTokenHash: hashTrackingToken(trackingToken),
       tenantId: shop.tenantId,
       type: "shop",
       shopId: shop._id,
@@ -704,7 +705,9 @@ router.post("/", async (req, res, next) => {
       },
     });
 
-    return res.status(201).json(created);
+    const responseOrder = created.toObject();
+    delete responseOrder.trackingTokenHash;
+    return res.status(201).json({ ...responseOrder, trackingToken });
   } catch (error) {
     console.error("CREATE ORDER ERROR:", error);
 
@@ -762,3 +765,5 @@ router.get("/:id", async (req, res, next) => {
     next(error);
   }
 });
+
+module.exports = router;
