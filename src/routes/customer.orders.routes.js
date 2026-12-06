@@ -108,6 +108,25 @@ async function verifyPaystackPayment(reference, expectedAmount) {
   return data;
 }
 
+
+const ORDER_QUOTE_SECRET = process.env.ORDER_QUOTE_SECRET || PAYSTACK_SECRET_KEY;
+function signRestaurantQuote(payload) {
+  if (!ORDER_QUOTE_SECRET) { const error = new Error("ORDER_QUOTE_SECRET is not configured on the server"); error.statusCode = 500; throw error; }
+  const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signature = crypto.createHmac("sha256", ORDER_QUOTE_SECRET).update(encoded).digest("base64url");
+  return encoded + "." + signature;
+}
+function verifyRestaurantQuote(token) {
+  if (!ORDER_QUOTE_SECRET || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const expected = crypto.createHmac("sha256", ORDER_QUOTE_SECRET).update(parts[0]).digest();
+  let supplied;
+  try { supplied = Buffer.from(parts[1], "base64url"); } catch (_) { return null; }
+  if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) return null;
+  try { const payload = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")); return payload && Number.isFinite(payload.expiresAt) && payload.expiresAt >= Date.now() ? payload : null; } catch (_) { return null; }
+}
+
 function createTrackingToken() {
   return crypto.randomBytes(32).toString("hex");
 }
@@ -131,6 +150,34 @@ async function ensureReferenceNotUsed(paystackRef) {
     throw error;
   }
 }
+
+
+router.post("/restaurant-quote", async (req, res, next) => {
+  try {
+    const { shopId, bikeId } = req.body || {};
+    const point = req.body?.dropoff || {};
+    const address = String(req.body?.deliveryAddress || point.address || "").trim();
+    if (!shopId || !mongoose.Types.ObjectId.isValid(shopId)) return res.status(400).json({ message: "Valid shopId is required" });
+    if (!bikeId || !mongoose.Types.ObjectId.isValid(bikeId)) return res.status(400).json({ message: "A valid delivery option is required" });
+    if (!address || !isKadunaAddress(address)) return res.status(400).json({ message: serviceAreaErrorMessage() });
+    const shop = await Shop.findOne({ _id: shopId, isOpen: true }).lean();
+    if (!shop) return res.status(404).json({ message: "Restaurant not found or closed" });
+    const pickup = { latitude: Number(shop.location?.lat), longitude: Number(shop.location?.lng) };
+    const dropoff = { latitude: Number(point.latitude), longitude: Number(point.longitude) };
+    if (!Number.isFinite(pickup.latitude) || !Number.isFinite(pickup.longitude) || pickup.latitude < -90 || pickup.latitude > 90 || pickup.longitude < -180 || pickup.longitude > 180) return res.status(422).json({ message: "Restaurant GPS coordinates are missing or invalid" });
+    if (!Number.isFinite(dropoff.latitude) || !Number.isFinite(dropoff.longitude) || dropoff.latitude < -90 || dropoff.latitude > 90 || dropoff.longitude < -180 || dropoff.longitude > 180) return res.status(400).json({ message: "Valid delivery GPS coordinates are required" });
+    const bike = await RiderBike.findOne({ _id: bikeId, tenantId: shop.tenantId, isActive: true }).lean();
+    if (!bike) return res.status(404).json({ message: "Selected delivery option is unavailable" });
+    const distanceKm = haversineKm(pickup, dropoff);
+    if (!Number.isFinite(distanceKm) || distanceKm <= 0) return res.status(400).json({ message: "Restaurant and delivery locations must be different" });
+    const baseFare = Number(bike.baseFare || 0), pricePerKm = Number(bike.pricePerKm || 0);
+    if (!Number.isFinite(baseFare) || !Number.isFinite(pricePerKm) || baseFare < 0 || pricePerKm < 0) return res.status(500).json({ message: "Delivery pricing is not configured correctly" });
+    const deliveryFee = Math.max(baseFare, Math.round(baseFare + distanceKm * pricePerKm));
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+    const quoteToken = signRestaurantQuote({ shopId: String(shop._id), tenantId: String(shop.tenantId), bikeId: String(bike._id), pickup, dropoff, distanceKm, deliveryFee, expiresAt });
+    return res.json({ quoteToken, distanceKm: Number(distanceKm.toFixed(2)), deliveryFee, expiresAt });
+  } catch (error) { next(error); }
+});
 
 router.post("/", async (req, res, next) => {
   try {
@@ -426,68 +473,25 @@ router.post("/", async (req, res, next) => {
       const dropoffAddress = String(deliveryAddress || address || "").trim();
       const dropoffInput = body.dropoff || {};
       const bikeId = body.bikeId || body.rider?.bike?._id;
-      if (finalName.length < 2 || finalPhone.replace(/\D/g, "").length < 10 || dropoffAddress.length < 5) {
-        return res.status(400).json({ message: "Customer name, valid phone and delivery address are required" });
-      }
+      if (finalName.length < 2 || finalPhone.replace(/\\D/g, "").length < 10 || dropoffAddress.length < 5) return res.status(400).json({ message: "Customer name, valid phone and delivery address are required" });
       if (!isKadunaAddress(dropoffAddress)) return res.status(400).json({ message: serviceAreaErrorMessage() });
       if (!bikeId || !mongoose.Types.ObjectId.isValid(bikeId)) return res.status(400).json({ message: "A valid delivery option is required" });
-
+      const quote = verifyRestaurantQuote(body.quoteToken);
+      if (!quote || quote.shopId !== String(shopId) || quote.bikeId !== String(bikeId) || Number(quote.dropoff?.latitude) !== Number(dropoffInput.latitude) || Number(quote.dropoff?.longitude) !== Number(dropoffInput.longitude)) return res.status(409).json({ message: "Delivery quote is missing, expired or does not match. Please request a new quote." });
       const shop = await Shop.findOne({ _id: shopId, isOpen: true }).lean();
-      if (!shop) return res.status(404).json({ message: "Restaurant not found or closed" });
-
+      if (!shop || String(shop.tenantId) !== quote.tenantId) return res.status(404).json({ message: "Restaurant not found or closed" });
       const pickup = { latitude: Number(shop.location?.lat), longitude: Number(shop.location?.lng) };
-      const dropoff = { latitude: Number(dropoffInput.latitude), longitude: Number(dropoffInput.longitude) };
-      if (!Number.isFinite(pickup.latitude) || !Number.isFinite(pickup.longitude) ||
-          pickup.latitude < -90 || pickup.latitude > 90 || pickup.longitude < -180 || pickup.longitude > 180) {
-        return res.status(422).json({ message: "Restaurant GPS coordinates are missing or invalid" });
-      }
-      if (!Number.isFinite(dropoff.latitude) || !Number.isFinite(dropoff.longitude) ||
-          dropoff.latitude < -90 || dropoff.latitude > 90 || dropoff.longitude < -180 || dropoff.longitude > 180) {
-        return res.status(400).json({ message: "Valid delivery GPS coordinates are required" });
-      }
+      if (pickup.latitude !== Number(quote.pickup?.latitude) || pickup.longitude !== Number(quote.pickup?.longitude)) return res.status(409).json({ message: "Restaurant pickup location changed. Please request a new quote." });
+      const dropoff = { latitude: Number(quote.dropoff.latitude), longitude: Number(quote.dropoff.longitude) };
       const bike = await RiderBike.findOne({ _id: bikeId, tenantId: shop.tenantId, isActive: true }).lean();
       if (!bike) return res.status(404).json({ message: "Selected delivery option is unavailable" });
-      const distanceKm = haversineKm(pickup, dropoff);
-      if (!Number.isFinite(distanceKm) || distanceKm <= 0) return res.status(400).json({ message: "Restaurant and delivery locations must be different" });
-      const baseFare = Number(bike.baseFare || 0);
-      const pricePerKm = Number(bike.pricePerKm || 0);
-      if (!Number.isFinite(baseFare) || !Number.isFinite(pricePerKm) || baseFare < 0 || pricePerKm < 0) {
-        return res.status(500).json({ message: "Delivery pricing is not configured correctly" });
-      }
-      const deliveryFee = Math.max(baseFare, Math.round(baseFare + distanceKm * pricePerKm));
+      const deliveryFee = Number(quote.deliveryFee), distanceKm = Number(quote.distanceKm);
+      if (!Number.isFinite(deliveryFee) || deliveryFee <= 0 || !Number.isFinite(distanceKm) || distanceKm <= 0) return res.status(400).json({ message: "Invalid delivery quote" });
       await ensureReferenceNotUsed(paystackRef);
       const payment = await verifyPaystackPayment(paystackRef, deliveryFee);
       const trackingToken = createTrackingToken();
-      const created = await Order.create({
-        trackingTokenHash: hashTrackingToken(trackingToken),
-        tenantId: shop.tenantId,
-        type: "restaurant_delivery",
-        shopId: shop._id,
-        customerName: finalName,
-        customerPhone: finalPhone,
-        deliveryAddress: dropoffAddress,
-        note: note ? String(note).trim() : "",
-        items: [],
-        subtotal: 0,
-        deliveryFee,
-        total: deliveryFee,
-        paymentMethod: "paystack",
-        paymentStatus: "paid",
-        paystackRef: String(payment.reference || paystackRef),
-        orderStatus: "pending",
-        assignedRiderPhone: shop.riderPhone || "",
-        shopSnapshot: { name: shop.name || "", address: shop.location?.address || "", latitude: pickup.latitude, longitude: pickup.longitude },
-        rider: {
-          bike: { _id: bike._id, tenantId: bike.tenantId, name: bike.name, description: bike.description || "", imageUrl: bike.imageUrl || "", baseFare, pricePerKm },
-          pickup: { latitude: pickup.latitude, longitude: pickup.longitude, address: shop.location?.address || shop.name },
-          dropoff: { latitude: dropoff.latitude, longitude: dropoff.longitude, address: dropoffAddress },
-          phone: finalPhone,
-          distanceKm,
-          amount: deliveryFee,
-        },
-      });
-      const responseOrder = created.toObject();
-      delete responseOrder.trackingTokenHash;
+      const created = await Order.create({ trackingTokenHash: hashTrackingToken(trackingToken), tenantId: shop.tenantId, type: "restaurant_delivery", shopId: shop._id, customerName: finalName, customerPhone: finalPhone, deliveryAddress: dropoffAddress, note: note ? String(note).trim() : "", items: [], subtotal: 0, deliveryFee, total: deliveryFee, paymentMethod: "paystack", paymentStatus: "paid", paystackRef: String(payment.reference || paystackRef), orderStatus: "pending", assignedRiderPhone: shop.riderPhone || "", shopSnapshot: { name: shop.name || "", address: shop.location?.address || "", latitude: pickup.latitude, longitude: pickup.longitude }, rider: { bike: { _id: bike._id, tenantId: bike.tenantId, name: bike.name, description: bike.description || "", imageUrl: bike.imageUrl || "", baseFare: Number(bike.baseFare || 0), pricePerKm: Number(bike.pricePerKm || 0) }, pickup: { latitude: pickup.latitude, longitude: pickup.longitude, address: shop.location?.address || shop.name }, dropoff: { latitude: dropoff.latitude, longitude: dropoff.longitude, address: dropoffAddress }, phone: finalPhone, distanceKm, amount: deliveryFee } });
+      const responseOrder = created.toObject(); delete responseOrder.trackingTokenHash;
       return res.status(201).json({ ...responseOrder, trackingToken });
     }
 
