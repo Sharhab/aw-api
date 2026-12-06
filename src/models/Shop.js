@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const ShopSchema = new mongoose.Schema(
   {
     tenantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Tenant', required: true, index: true },
-    categoryKey: { type: String, required: true, index: true }, // matches Category.key
+    categoryKey: { type: String, required: true, index: true },
 
     name: { type: String, required: true },
     description: { type: String, default: '' },
@@ -15,6 +15,9 @@ const ShopSchema = new mongoose.Schema(
       lat: Number,
       lng: Number,
     },
+
+    // Assigned rider contact for restaurant purchase-and-delivery requests.
+    riderPhone: { type: String, default: '', trim: true },
 
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   },
