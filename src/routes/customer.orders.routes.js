@@ -1,6 +1,7 @@
 const router = require("express").Router();
 const mongoose = require("mongoose");
 const axios = require("axios");
+const crypto = require("crypto");
 
 const Order = require("../models/Order");
 const Shop = require("../models/Shop");
@@ -105,6 +106,14 @@ async function verifyPaystackPayment(reference, expectedAmount) {
   }
 
   return data;
+}
+
+function createTrackingToken() {
+  return crypto.randomBytes(32).toString("hex");
+}
+
+function hashTrackingToken(token) {
+  return crypto.createHash("sha256").update(String(token)).digest("hex");
 }
 
 async function ensureReferenceNotUsed(paystackRef) {
@@ -398,7 +407,10 @@ router.post("/", async (req, res, next) => {
         },
       });
 
-      return res.status(201).json(created);
+      return res.status(201).json({
+        ...created.toObject(),
+        trackingToken,
+      });
     }
 
     /*
@@ -630,9 +642,19 @@ router.post("/", async (req, res, next) => {
 
 router.get("/:id", async (req, res, next) => {
   try {
-    const order = await Order.findById(
-      req.params.id
-    ).lean();
+    const trackingToken = String(
+      req.get("x-order-tracking-token") || ""
+    ).trim();
+
+    if (!trackingToken || trackingToken.length !== 64) {
+      return res.status(401).json({
+        message: "A valid order tracking token is required",
+      });
+    }
+
+    const order = await Order.findById(req.params.id)
+      .select("+trackingTokenHash")
+      .lean();
 
     if (!order) {
       return res.status(404).json({
@@ -640,11 +662,24 @@ router.get("/:id", async (req, res, next) => {
       });
     }
 
+    const suppliedHash = hashTrackingToken(trackingToken);
+    const storedHash = String(order.trackingTokenHash || "");
+
+    const suppliedBuffer = Buffer.from(suppliedHash, "hex");
+    const storedBuffer = Buffer.from(storedHash, "hex");
+
+    if (
+      storedBuffer.length !== suppliedBuffer.length ||
+      !crypto.timingSafeEqual(storedBuffer, suppliedBuffer)
+    ) {
+      return res.status(403).json({
+        message: "You are not authorized to view this order",
+      });
+    }
+
+    delete order.trackingTokenHash;
     res.json(order);
   } catch (error) {
     next(error);
   }
 });
-
-module.exports = router;
-
