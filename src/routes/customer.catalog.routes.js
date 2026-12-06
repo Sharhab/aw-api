@@ -69,7 +69,10 @@ router.get("/shops", async (req, res, next) => {
     console.log("CATALOG SHOPS QUERY =>", req.query);
     console.log("CATALOG SHOPS FILTER =>", filter);
 
-    const items = await Shop.find(filter).sort({ createdAt: -1 }).lean();
+    const items = await Shop.find(filter)
+      .select("categoryKey name description isOpen logoUrl location.address location.lat location.lng")
+      .sort({ createdAt: -1 })
+      .lean();
 
     console.log("CATALOG SHOPS COUNT =>", items.length);
 
