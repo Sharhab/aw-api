@@ -193,6 +193,12 @@ const OrderSchema = new mongoose.Schema(
       default: "",
     },
 
+    trackingTokenHash: {
+      type: String,
+      default: "",
+      select: false,
+    },
+
     assignedRiderPhone: { type: String, default: "", trim: true },
     shopSnapshot: {
       name: { type: String, default: "" },
