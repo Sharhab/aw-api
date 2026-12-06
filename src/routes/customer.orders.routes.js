@@ -407,8 +407,10 @@ router.post("/", async (req, res, next) => {
         },
       });
 
+      const responseOrder = created.toObject();
+      delete responseOrder.trackingTokenHash;
       return res.status(201).json({
-        ...created.toObject(),
+        ...responseOrder,
         trackingToken,
       });
     }
