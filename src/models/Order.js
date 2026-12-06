@@ -193,7 +193,14 @@ const OrderSchema = new mongoose.Schema(
       default: "",
     },
 
-    // Used only for rider delivery requests
+    assignedRiderPhone: { type: String, default: "", trim: true },
+    shopSnapshot: {
+      name: { type: String, default: "" },
+      address: { type: String, default: "" },
+      latitude: Number,
+      longitude: Number,
+    },
+    // Used only for independent rider delivery requests
     rider: {
       type: RiderInfoSchema,
       default: null,
