@@ -604,6 +604,13 @@ router.post("/", async (req, res, next) => {
       paystackRef: String(payment.reference || paystackRef),
 
       orderStatus: "pending",
+      assignedRiderPhone: shop.riderPhone || "",
+      shopSnapshot: {
+        name: shop.name || "",
+        address: shop.location?.address || "",
+        latitude: shop.location?.lat,
+        longitude: shop.location?.lng,
+      },
     });
 
     return res.status(201).json(created);
