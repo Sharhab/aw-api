@@ -90,7 +90,7 @@ const OrderSchema = new mongoose.Schema(
     // shop order OR rider order
     type: {
       type: String,
-      enum: ["shop", "rider"],
+      enum: ["shop", "rider", "restaurant_delivery"],
       default: "shop",
       index: true,
     },
@@ -132,7 +132,7 @@ const OrderSchema = new mongoose.Schema(
       default: [],
       validate: {
         validator: function (value) {
-          if (this.type === "rider") {
+          if (this.type === "rider" || this.type === "restaurant_delivery") {
             return true;
           }
 
