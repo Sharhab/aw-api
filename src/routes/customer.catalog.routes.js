@@ -70,7 +70,7 @@ router.get("/shops", async (req, res, next) => {
     console.log("CATALOG SHOPS FILTER =>", filter);
 
     const items = await Shop.find(filter)
-      .select("categoryKey name description isOpen logoUrl location.address location.lat location.lng")
+      .select("categoryKey name description popularFoods isOpen logoUrl location.address location.lat location.lng")
       .sort({ createdAt: -1 })
       .lean();
 
