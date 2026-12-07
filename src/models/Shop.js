@@ -7,6 +7,8 @@ const ShopSchema = new mongoose.Schema(
 
     name: { type: String, required: true },
     description: { type: String, default: '' },
+    // Informational food examples shown like a menu; prices are intentionally omitted.
+    popularFoods: { type: [String], default: [] },
     isOpen: { type: Boolean, default: true },
     logoUrl: { type: String, default: '' },
 
