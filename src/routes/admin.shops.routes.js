@@ -140,6 +140,7 @@ router.put("/:id", async (req, res, next) => {
       categoryId,
       name,
       description,
+      popularFoods,
       isOpen,
       logoUrl,
       location,
