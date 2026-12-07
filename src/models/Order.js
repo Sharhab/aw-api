@@ -199,6 +199,7 @@ const OrderSchema = new mongoose.Schema(
       select: false,
     },
 
+    assignedRiderName: { type: String, default: "", trim: true },
     assignedRiderPhone: { type: String, default: "", trim: true },
     shopSnapshot: {
       name: { type: String, default: "" },
