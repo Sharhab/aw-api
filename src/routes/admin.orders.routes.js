@@ -68,8 +68,18 @@ router.put("/:id/status", async (req, res, next) => {
         .json({ message: "Missing tenant scope (x-tenant-id)" });
     }
 
-    const { orderStatus, paymentStatus } = req.body || {};
+    const { orderStatus, paymentStatus, assignedRiderName, assignedRiderPhone } = req.body || {};
     const updates = {};
+    if (assignedRiderName !== undefined) {
+      updates.assignedRiderName = String(assignedRiderName || "").trim().slice(0, 80);
+    }
+    if (assignedRiderPhone !== undefined) {
+      const phone = String(assignedRiderPhone || "").trim().replace(/[\\s()-]/g, "");
+      if (phone && !/^\\+?[0-9]{7,15}$/.test(phone)) {
+        return res.status(400).json({ message: "Enter a valid assigned rider phone number" });
+      }
+      updates.assignedRiderPhone = phone;
+    }
 
     const allowedOrderStatuses = [
       "pending",
