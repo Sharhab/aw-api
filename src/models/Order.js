@@ -204,6 +204,7 @@ const OrderSchema = new mongoose.Schema(
     shopSnapshot: {
       name: { type: String, default: "" },
       address: { type: String, default: "" },
+      logoUrl: { type: String, default: "" },
       latitude: Number,
       longitude: Number,
     },
