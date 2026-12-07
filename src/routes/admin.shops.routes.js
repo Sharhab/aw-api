@@ -68,6 +68,7 @@ router.post("/", async (req, res, next) => {
       categoryId,
       name,
       description,
+      popularFoods,
       isOpen,
       logoUrl,
       location,
@@ -113,6 +114,7 @@ router.post("/", async (req, res, next) => {
       categoryKey: cat.key,
       name: String(name).trim(),
       description: description ? String(description).trim() : "",
+      popularFoods: Array.isArray(popularFoods) ? [...new Set(popularFoods.map((v) => String(v).trim().slice(0, 60)).filter(Boolean))].slice(0, 20) : [],
       isOpen: typeof isOpen === "boolean" ? isOpen : true,
       logoUrl: logoUrl ? String(logoUrl).trim() : "",
       riderPhone: normalizeRiderPhone(riderPhone),
@@ -164,6 +166,7 @@ router.put("/:id", async (req, res, next) => {
 
     if (name !== undefined) updates.name = String(name).trim();
     if (description !== undefined) updates.description = String(description).trim();
+    if (popularFoods !== undefined) updates.popularFoods = Array.isArray(popularFoods) ? [...new Set(popularFoods.map((v) => String(v).trim().slice(0, 60)).filter(Boolean))].slice(0, 20) : [];
     if (isOpen !== undefined) updates.isOpen = !!isOpen;
     if (logoUrl !== undefined) updates.logoUrl = String(logoUrl).trim();
     if (riderPhone !== undefined) updates.riderPhone = normalizeRiderPhone(riderPhone);
