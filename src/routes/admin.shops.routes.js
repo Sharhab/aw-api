@@ -95,6 +95,19 @@ router.post("/", async (req, res, next) => {
       });
     }
 
+    const pickupLat = Number(location?.lat);
+    const pickupLng = Number(location?.lng);
+    if (
+      !Number.isFinite(pickupLat) ||
+      !Number.isFinite(pickupLng) ||
+      pickupLat < -90 || pickupLat > 90 ||
+      pickupLng < -180 || pickupLng > 180
+    ) {
+      return res.status(400).json({
+        message: "Valid restaurant pickup GPS latitude and longitude are required",
+      });
+    }
+
     const created = await Shop.create({
       tenantId: req.tenantId,
       categoryKey: cat.key,
@@ -105,8 +118,8 @@ router.post("/", async (req, res, next) => {
       riderPhone: normalizeRiderPhone(riderPhone),
       location: {
         address: location?.address ? String(location.address).trim() : "",
-        lat: typeof location?.lat === "number" ? location.lat : undefined,
-        lng: typeof location?.lng === "number" ? location.lng : undefined,
+        lat: pickupLat,
+        lng: pickupLng,
       },
     });
 
