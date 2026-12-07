@@ -70,15 +70,16 @@ router.put("/:id/status", async (req, res, next) => {
 
     const { orderStatus, paymentStatus, assignedRiderName, assignedRiderPhone } = req.body || {};
     const updates = {};
-    if (assignedRiderName !== undefined) {
-      updates.assignedRiderName = String(assignedRiderName || "").trim().slice(0, 80);
-    }
-    if (assignedRiderPhone !== undefined) {
-      const phone = String(assignedRiderPhone || "").trim().replace(/[\\s()-]/g, "");
-      if (phone && !/^\\+?[0-9]{7,15}$/.test(phone)) {
-        return res.status(400).json({ message: "Enter a valid assigned rider phone number" });
+    if (assignedRiderName !== undefined || assignedRiderPhone !== undefined) {
+      const riderName = String(assignedRiderName || "").trim();
+      const riderPhone = String(assignedRiderPhone || "").trim().replace(/[\s()-]/g, "");
+      if (!riderName || riderName.length > 80 || !/^\+?[0-9]{7,15}$/.test(riderPhone)) {
+        return res.status(400).json({
+          message: "Enter the assigned rider's full name and a valid phone number",
+        });
       }
-      updates.assignedRiderPhone = phone;
+      updates.assignedRiderName = riderName;
+      updates.assignedRiderPhone = riderPhone;
     }
 
     const allowedOrderStatuses = [
