@@ -10,7 +10,7 @@ const RiderBike = require("../models/RiderBike");
 const Tenant = require("../models/Tenant");
 
 const {
-  isKadunaAddress,
+  isAddressInState,
   serviceAreaErrorMessage,
 } = require("../utils/serviceArea");
 
@@ -279,15 +279,6 @@ router.post("/", async (req, res, next) => {
         });
       }
 
-      if (
-        !isKadunaAddress(pickupAddress) ||
-        !isKadunaAddress(dropoffAddress)
-      ) {
-        return res.status(400).json({
-          message: serviceAreaErrorMessage(),
-        });
-      }
-
       /*
        * IMPORTANT:
        * Load the bike from MongoDB.
@@ -316,6 +307,11 @@ router.post("/", async (req, res, next) => {
           message: "Selected rider bike has no assigned tenant",
         });
       }
+
+      const tenant = await Tenant.findById(bike.tenantId).select("serviceState").lean();
+      const serviceState = tenant?.serviceState || "Kaduna";
+      if (req.body?.tenantId && String(req.body.tenantId) !== String(bike.tenantId)) return res.status(409).json({ message: "Selected service location does not match this rider service." });
+      if (!isAddressInState(pickupAddress, serviceState) || !isAddressInState(dropoffAddress, serviceState)) return res.status(400).json({ message: serviceAreaErrorMessage(serviceState) });
 
       const pickup = {
         latitude: Number(rider.pickup.latitude),
