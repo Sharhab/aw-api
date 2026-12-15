@@ -155,7 +155,8 @@ async function ensureReferenceNotUsed(paystackRef) {
 
 router.post("/restaurant-quote", async (req, res, next) => {
   try {
-    const { shopId, bikeId } = req.body || {};
+    const { shopId, bikeId, tenantId } = req.body || {};
+    if (!tenantId || !mongoose.Types.ObjectId.isValid(tenantId)) return res.status(400).json({ message: "A valid selected tenantId is required" });
     const point = req.body?.dropoff || {};
     const address = String(req.body?.deliveryAddress || point.address || "").trim();
     if (!shopId || !mongoose.Types.ObjectId.isValid(shopId)) return res.status(400).json({ message: "Valid shopId is required" });
@@ -219,6 +220,7 @@ router.post("/", async (req, res, next) => {
      * The client does NOT determine the final payment amount.
      */
     if (type === "rider") {
+      if (!body.tenantId || !mongoose.Types.ObjectId.isValid(body.tenantId)) return res.status(400).json({ message: "A valid selected tenantId is required" });
       if (paymentMethod !== "paystack") {
         return res.status(400).json({
           message: "Rider orders require Paystack payment",
@@ -466,6 +468,7 @@ router.post("/", async (req, res, next) => {
      * RESTAURANT DELIVERY ORDER (NO MENU)
      */
     if (type === "restaurant_delivery") {
+      if (!body.tenantId || !mongoose.Types.ObjectId.isValid(body.tenantId)) return res.status(400).json({ message: "A valid selected tenantId is required" });
       if (paymentMethod !== "paystack") return res.status(400).json({ message: "Restaurant delivery requires Paystack payment" });
       if (!paystackRef) return res.status(400).json({ message: "Paystack reference is required" });
       if (!shopId || !mongoose.Types.ObjectId.isValid(shopId)) return res.status(400).json({ message: "Valid shopId is required" });
@@ -510,6 +513,7 @@ router.post("/", async (req, res, next) => {
       });
     }
 
+    if (!body.tenantId || !mongoose.Types.ObjectId.isValid(body.tenantId)) return res.status(400).json({ message: "A valid selected tenantId is required" });
     if (paymentMethod !== "paystack") {
       return res.status(400).json({
         message: "Shop orders require Paystack payment",
