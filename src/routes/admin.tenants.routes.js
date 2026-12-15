@@ -45,6 +45,14 @@ router.post('/', async (req, res, next) => {
     const slug = normalizeSlug(body.slug);
     if (!slug) return res.status(400).json({ message: 'Invalid slug' });
 
+    // One active customer-facing tenant per service state keeps state routing unambiguous.
+    const requestedState = body.serviceState.trim().toLowerCase().replace(/\s+state$/i, "");
+    const activeTenants = await Tenant.find({ isActive: { $ne: false } }).select("serviceState").lean();
+    const stateAlreadyAssigned = activeTenants.some((item) =>
+      String(item.serviceState || "Kaduna").trim().toLowerCase().replace(/\s+state$/i, "") === requestedState
+    );
+    if (stateAlreadyAssigned) return res.status(409).json({ message: `A tenant is already assigned to ${body.serviceState} State.` });
+
     // Ensure slug unique
     const existing = await Tenant.findOne({ slug });
     if (existing) return res.status(409).json({ message: 'Slug already exists' });
