@@ -43,9 +43,20 @@ function categoryAliases(category) {
   return [key];
 }
 
-router.get("/service-locations", async (_req, res, next) => {\n  try {\n    const tenants = await Tenant.find({ isActive: { $ne: false }, serviceState: { $exists: true, $ne: "" } }).select("_id name slug serviceState").sort({ serviceState: 1, name: 1 }).lean();\n    const seen = new Set();\n    const locations = tenants.filter((tenant) => { const key = String(tenant.serviceState || "").trim().toLowerCase(); if (!key || seen.has(key)) return false; seen.add(key); return true; }).map((tenant) => ({ tenantId: String(tenant._id), tenantName: tenant.name, slug: tenant.slug, state: tenant.serviceState }));\n    res.json(locations);\n  } catch (e) { next(e); }\n});\n\nrouter.get("/categories", async (req, res, next) => {
+router.get("/service-locations", async (_req, res, next) => {
   try {
-    const tenantId = String(req.query.tenantId || "");\n    if (!tenantId) return res.status(400).json({ message: "tenantId is required" });\n    const items = await Category.find({ tenantId, isActive: true })
+    const tenants = await Tenant.find({ isActive: { $ne: false }, serviceState: { $exists: true, $ne: "" } }).select("_id name slug serviceState").sort({ serviceState: 1, name: 1 }).lean();
+    const seen = new Set();
+    const locations = tenants.filter((tenant) => { const key = String(tenant.serviceState || "").trim().toLowerCase(); if (!key || seen.has(key)) return false; seen.add(key); return true; }).map((tenant) => ({ tenantId: String(tenant._id), tenantName: tenant.name, slug: tenant.slug, state: tenant.serviceState }));
+    res.json(locations);
+  } catch (e) { next(e); }
+});
+
+router.get("/categories", async (req, res, next) => {
+  try {
+    const tenantId = String(req.query.tenantId || "");
+    if (!tenantId) return res.status(400).json({ message: "tenantId is required" });
+    const items = await Category.find({ tenantId, isActive: true })
       .sort({ sort: 1, createdAt: 1 })
       .lean();
 
@@ -57,9 +68,9 @@ router.get("/service-locations", async (_req, res, next) => {\n  try {\n    cons
 
 router.get("/shops", async (req, res, next) => {
   try {
-    const { category } = req.query;
-
-    const filter = { isOpen: true };
+    const { category, tenantId } = req.query;
+    if (!tenantId) return res.status(400).json({ message: "tenantId is required" });
+    const filter = { tenantId, isOpen: true };
 
     if (category) {
       filter.categoryKey = {
