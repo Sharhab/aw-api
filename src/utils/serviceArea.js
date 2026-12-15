@@ -1,15 +1,19 @@
-const SERVICE_STATE = "Kaduna";
+const DEFAULT_SERVICE_STATE = "Kaduna";
 
-function isKadunaAddress(value) {
-  return String(value || "").toLowerCase().includes("kaduna");
+function normalizeState(value) {
+  return String(value || "").trim().toLowerCase().replace(/\s+state$/i, "").replace(/\s+/g, " ");
 }
 
-function serviceAreaErrorMessage() {
-  return `Service is currently available only within ${SERVICE_STATE} State.`;
+function isAddressInState(value, state) {
+  const address = String(value || "").toLowerCase();
+  const expected = normalizeState(state);
+  if (!address || !expected) return false;
+  const normalizedAddress = address.replace(/\s+state\b/g, " ");
+  return normalizedAddress.includes(expected);
 }
 
-module.exports = {
-  SERVICE_STATE,
-  isKadunaAddress,
-  serviceAreaErrorMessage,
-};
+function serviceAreaErrorMessage(state = DEFAULT_SERVICE_STATE) {
+  return `Service is currently available only within ${state} State.`;
+}
+
+module.exports = { DEFAULT_SERVICE_STATE, normalizeState, isAddressInState, serviceAreaErrorMessage };
