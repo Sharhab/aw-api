@@ -7,6 +7,7 @@ const Order = require("../models/Order");
 const Shop = require("../models/Shop");
 const MenuItem = require("../models/MenuItem");
 const RiderBike = require("../models/RiderBike");
+const Tenant = require("../models/Tenant");
 
 const {
   isKadunaAddress,
@@ -159,9 +160,13 @@ router.post("/restaurant-quote", async (req, res, next) => {
     const address = String(req.body?.deliveryAddress || point.address || "").trim();
     if (!shopId || !mongoose.Types.ObjectId.isValid(shopId)) return res.status(400).json({ message: "Valid shopId is required" });
     if (!bikeId || !mongoose.Types.ObjectId.isValid(bikeId)) return res.status(400).json({ message: "A valid delivery option is required" });
-    if (!address || !isKadunaAddress(address)) return res.status(400).json({ message: serviceAreaErrorMessage() });
+    if (!address) return res.status(400).json({ message: "Delivery address is required" });
     const shop = await Shop.findOne({ _id: shopId, isOpen: true }).lean();
     if (!shop) return res.status(404).json({ message: "Restaurant not found or closed" });
+    const tenant = await Tenant.findById(shop.tenantId).select("serviceState").lean();
+    const serviceState = tenant?.serviceState || "Kaduna";
+    if (!isAddressInState(address, serviceState)) return res.status(400).json({ message: serviceAreaErrorMessage(serviceState) });
+    if (req.body?.tenantId && String(req.body.tenantId) !== String(shop.tenantId)) return res.status(409).json({ message: "Selected service location does not match this restaurant." });
     const pickup = { latitude: Number(shop.location?.lat), longitude: Number(shop.location?.lng) };
     const dropoff = { latitude: Number(point.latitude), longitude: Number(point.longitude) };
     if (!Number.isFinite(pickup.latitude) || !Number.isFinite(pickup.longitude) || pickup.latitude < -90 || pickup.latitude > 90 || pickup.longitude < -180 || pickup.longitude > 180) return res.status(422).json({ message: "Restaurant GPS coordinates are missing or invalid" });
@@ -474,12 +479,15 @@ router.post("/", async (req, res, next) => {
       const dropoffInput = body.dropoff || {};
       const bikeId = body.bikeId || body.rider?.bike?._id;
       if (finalName.length < 2 || finalPhone.replace(/\\D/g, "").length < 10 || dropoffAddress.length < 5) return res.status(400).json({ message: "Customer name, valid phone and delivery address are required" });
-      if (!isKadunaAddress(dropoffAddress)) return res.status(400).json({ message: serviceAreaErrorMessage() });
       if (!bikeId || !mongoose.Types.ObjectId.isValid(bikeId)) return res.status(400).json({ message: "A valid delivery option is required" });
       const quote = verifyRestaurantQuote(body.quoteToken);
       if (!quote || quote.shopId !== String(shopId) || quote.bikeId !== String(bikeId) || Number(quote.dropoff?.latitude) !== Number(dropoffInput.latitude) || Number(quote.dropoff?.longitude) !== Number(dropoffInput.longitude)) return res.status(409).json({ message: "Delivery quote is missing, expired or does not match. Please request a new quote." });
       const shop = await Shop.findOne({ _id: shopId, isOpen: true }).lean();
       if (!shop || String(shop.tenantId) !== quote.tenantId) return res.status(404).json({ message: "Restaurant not found or closed" });
+      const tenant = await Tenant.findById(shop.tenantId).select("serviceState").lean();
+      const serviceState = tenant?.serviceState || "Kaduna";
+      if (req.body?.tenantId && String(req.body.tenantId) !== String(shop.tenantId)) return res.status(409).json({ message: "Selected service location does not match this restaurant." });
+      if (!isAddressInState(dropoffAddress, serviceState)) return res.status(400).json({ message: serviceAreaErrorMessage(serviceState) });
       const pickup = { latitude: Number(shop.location?.lat), longitude: Number(shop.location?.lng) };
       if (pickup.latitude !== Number(quote.pickup?.latitude) || pickup.longitude !== Number(quote.pickup?.longitude)) return res.status(409).json({ message: "Restaurant pickup location changed. Please request a new quote." });
       const dropoff = { latitude: Number(quote.dropoff.latitude), longitude: Number(quote.dropoff.longitude) };
