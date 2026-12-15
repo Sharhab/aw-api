@@ -2,6 +2,7 @@ const router = require("express").Router();
 const Category = require("../models/Category");
 const Shop = require("../models/Shop");
 const MenuItem = require("../models/MenuItem");
+const Tenant = require("../models/Tenant");
 
 function normalizeKey(value) {
   return String(value || "")
@@ -42,9 +43,9 @@ function categoryAliases(category) {
   return [key];
 }
 
-router.get("/categories", async (_req, res, next) => {
+router.get("/service-locations", async (_req, res, next) => {\n  try {\n    const tenants = await Tenant.find({ isActive: { $ne: false }, serviceState: { $exists: true, $ne: "" } }).select("_id name slug serviceState").sort({ serviceState: 1, name: 1 }).lean();\n    const seen = new Set();\n    const locations = tenants.filter((tenant) => { const key = String(tenant.serviceState || "").trim().toLowerCase(); if (!key || seen.has(key)) return false; seen.add(key); return true; }).map((tenant) => ({ tenantId: String(tenant._id), tenantName: tenant.name, slug: tenant.slug, state: tenant.serviceState }));\n    res.json(locations);\n  } catch (e) { next(e); }\n});\n\nrouter.get("/categories", async (req, res, next) => {
   try {
-    const items = await Category.find({ isActive: true })
+    const tenantId = String(req.query.tenantId || "");\n    if (!tenantId) return res.status(400).json({ message: "tenantId is required" });\n    const items = await Category.find({ tenantId, isActive: true })
       .sort({ sort: 1, createdAt: 1 })
       .lean();
 
@@ -84,7 +85,7 @@ router.get("/shops", async (req, res, next) => {
 
 router.get("/shops/:shopId/menu", async (req, res, next) => {
   try {
-    const shop = await Shop.findById(req.params.shopId)
+    const shop = await Shop.findOne({ _id: req.params.shopId, tenantId: String(req.query.tenantId || "") })
       .select("name description logoUrl")
       .lean();
 
