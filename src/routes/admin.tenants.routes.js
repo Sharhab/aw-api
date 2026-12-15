@@ -33,6 +33,7 @@ router.post('/', async (req, res, next) => {
   try {
     const schema = z.object({
       tenantName: z.string().min(2),
+      serviceState: z.string().min(2).default('Kaduna'),
       slug: z.string().min(2),
       adminName: z.string().min(2),
       adminEmail: z.string().email(),
@@ -54,6 +55,7 @@ router.post('/', async (req, res, next) => {
 
     const tenant = await Tenant.create({
       name: body.tenantName,
+      serviceState: body.serviceState.trim(),
       slug,
       domains: [],
     });
