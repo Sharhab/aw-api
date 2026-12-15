@@ -45,9 +45,9 @@ function categoryAliases(category) {
 
 router.get("/service-locations", async (_req, res, next) => {
   try {
-    const tenants = await Tenant.find({ isActive: { $ne: false }, serviceState: { $exists: true, $ne: "" } }).select("_id name slug serviceState").sort({ serviceState: 1, name: 1 }).lean();
+    const tenants = await Tenant.find({ isActive: { $ne: false } }).select("_id name slug serviceState").sort({ serviceState: 1, name: 1 }).lean();
     const seen = new Set();
-    const locations = tenants.filter((tenant) => { const key = String(tenant.serviceState || "").trim().toLowerCase(); if (!key || seen.has(key)) return false; seen.add(key); return true; }).map((tenant) => ({ tenantId: String(tenant._id), tenantName: tenant.name, slug: tenant.slug, state: tenant.serviceState }));
+    const locations = tenants.filter((tenant) => { const key = String(tenant.serviceState || "").trim().toLowerCase(); if (!key || seen.has(key)) return false; seen.add(key); return true; }).map((tenant) => ({ tenantId: String(tenant._id), tenantName: tenant.name, slug: tenant.slug, state: tenant.serviceState || "Kaduna" }));
     res.json(locations);
   } catch (e) { next(e); }
 });
