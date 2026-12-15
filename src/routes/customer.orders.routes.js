@@ -573,12 +573,6 @@ router.post("/", async (req, res, next) => {
       });
     }
 
-    if (!isKadunaAddress(finalDeliveryAddress)) {
-      return res.status(400).json({
-        message: serviceAreaErrorMessage(),
-      });
-    }
-
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({
         message: "Order items are required",
@@ -595,6 +589,11 @@ router.post("/", async (req, res, next) => {
         message: "Shop not found or closed",
       });
     }
+
+    const tenant = await Tenant.findById(shop.tenantId).select("serviceState").lean();
+    const serviceState = tenant?.serviceState || "Kaduna";
+    if (req.body?.tenantId && String(req.body.tenantId) !== String(shop.tenantId)) return res.status(409).json({ message: "Selected service location does not match this shop." });
+    if (!isAddressInState(finalDeliveryAddress, serviceState)) return res.status(400).json({ message: serviceAreaErrorMessage(serviceState) });
 
     const itemIds = items
       .map((item) => item.itemId || item._id)
