@@ -39,6 +39,7 @@ const customerCatalog = require("./routes/customer.catalog.routes");
 const customerOrders = require("./routes/customer.orders.routes");
 //const customerRider = require("./routes/customer.rider.routes");
 const adminRiderBikes = require("./routes/admin.rider-bikes.routes");
+const adminFleet = require("./routes/admin.fleet.routes");
 const customerRiderBikes = require("./routes/customer.rider-bikes.routes");
 
 // STATIC UPLOADS
@@ -55,6 +56,7 @@ safeUse("/admin/menu", adminMenu);
 safeUse("/admin/stats", adminStats);
 safeUse("/admin/orders", adminOrders);
 safeUse("/admin/rider-bikes", adminRiderBikes);
+safeUse("/admin/fleet", adminFleet);
 safeUse("/catalog/rider-bikes", customerRiderBikes);
 safeUse("/catalog", customerCatalog);
 safeUse("/orders", customerOrders); // ✅ not /api/orders
